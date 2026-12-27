@@ -2,8 +2,11 @@ from fastapi import APIRouter, Request, Form, HTTPException
 from fastapi.responses import RedirectResponse
 from admin.templating import templates
 import configparser
+import requests
 from admin.auth import get_csrf_token, validate_csrf_token, translate
 from Utils import discord_confirmation
+
+from plugins.providers import smm
 
 router = APIRouter()
 
@@ -31,7 +34,7 @@ async def show_settings(request: Request):
         "golden_key": main_cfg.get("FunPay", "golden_key", fallback=""),
         "hstore_key": api_cfg["hstore"].get("api_key", "") if "hstore" in api_cfg else "",
         "hstore_secret": api_cfg["hstore"].get("api_secret", "") if "hstore" in api_cfg else "",
-        "smmcost_key": api_cfg["smmcost"].get("api_key", "") if "smmcost" in api_cfg else "",
+        "panels": {host: bool(api_cfg.get(name, "api_key", fallback="")) for name, host in smm.panels().items()},
         "dark_key": api_cfg["dark"].get("api_key", "") if "dark" in api_cfg else "",
         "djekxa_key": api_cfg["djekxa"].get("api_key", "") if "djekxa" in api_cfg else "",
     })
@@ -47,6 +50,17 @@ def save_discord(csrf_token: str = Form(''), channel_id: str = Form(''),
     except ValueError:
         return RedirectResponse('/settings/?discord_error=true',status_code=303)
     return RedirectResponse('/settings/?discord_saved=true',status_code=303)
+
+
+@router.post("/panel")
+def save_panel(domain: str = Form(""), api_key: str = Form(""), csrf_token: str = Form("")):
+    if not csrf_token or not validate_csrf_token(csrf_token):
+        raise HTTPException(status_code=403)
+    try:
+        smm.register(domain, api_key)
+    except (ValueError, OSError, requests.RequestException, configparser.Error):
+        return RedirectResponse("/settings/?panel=failed#panels", status_code=303)
+    return RedirectResponse("/settings/?panel=saved#panels", status_code=303)
 
 
 @router.post("/save_funpay")
@@ -67,7 +81,7 @@ async def save_api(request: Request) -> RedirectResponse:
     config.read(API_KEYS_CFG, encoding="utf-8")
     from admin.routes.providers import _load_json, _save_json, PROVIDERS_CFG
     providers = _load_json(PROVIDERS_CFG)
-    for section in ('hstore', 'smmcost', 'dark', 'djekxa'):
+    for section in ('hstore', 'smmcost', 'ozsm', 'reliablesmm', 'dark', 'djekxa'):
         fields = [('api_key', f'{section}_key')]
         if section == 'hstore':
             fields.append(('api_secret', 'hstore_secret'))

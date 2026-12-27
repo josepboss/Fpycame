@@ -48,6 +48,9 @@ def database() -> Iterator[sqlite3.Connection]:
                 db.execute('ALTER TABLE mappings ADD COLUMN rub_per_usd TEXT')
             if 'description_policy' not in columns:
                 db.execute('ALTER TABLE mappings ADD COLUMN description_policy INTEGER NOT NULL DEFAULT 0')
+            for name in ('out_of_stock_since','out_of_stock_notified'):
+                if name not in columns:
+                    db.execute(f'ALTER TABLE mappings ADD COLUMN {name} REAL')
             from admin.services.provider_schema import scope_provider
             scope_provider(db, 'mappings')
             yield db
@@ -87,7 +90,7 @@ def save_mapping(account: int, node: int, product: dict, title: str,
         raise ValueError("Product identity mismatch")
     with database() as db:
         conflict = """DO UPDATE SET source_url=excluded.source_url, title=excluded.title,
-            offer_id=excluded.offer_id, state='pending', last_error='', checked=NULL, auto_paused=0, supplier_title=excluded.supplier_title, supplier_price=excluded.supplier_price, markup=excluded.markup, markup_confirmed=excluded.markup_confirmed, price_sync_pending=0, rub_per_usd=excluded.rub_per_usd""" if replace else "DO NOTHING"
+            offer_id=excluded.offer_id, state='pending', last_error='', checked=NULL, auto_paused=0, supplier_title=excluded.supplier_title, supplier_price=excluded.supplier_price, markup=excluded.markup, markup_confirmed=excluded.markup_confirmed, price_sync_pending=0, rub_per_usd=excluded.rub_per_usd, out_of_stock_since=NULL, out_of_stock_notified=NULL""" if replace else "DO NOTHING"
         db.execute(f"""INSERT INTO mappings(account,node,product,source_url,title,offer_id,supplier_title,supplier_price,markup,markup_confirmed,provider,rub_per_usd)
             VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(account,node,product,provider) {conflict}""",
             (account, node, product_id, url, title, offer_id, product.get("title",title),product.get("price"),markup,int(markup is not None),provider,rub_per_usd))
@@ -132,6 +135,10 @@ def check_stock(account) -> None:
                     cache[mapping["source_url"]] = (fetch_live_stock(mapping["product"]) if mapping['provider']=='hstore'
                         else fetch_live_stock(mapping['product'],provider=mapping['provider']))
                 stock = cache[mapping["source_url"]]
+                if stock > 0:
+                    # A verified restock ends the interval even if FunPay saving fails.
+                    with database() as db:
+                        db.execute('UPDATE mappings SET out_of_stock_since=NULL,out_of_stock_notified=NULL WHERE account=? AND node=? AND product=? AND provider=?',identity)
                 offer_id = mapping["offer_id"]
                 if not offer_id:
                     # Resolve once by exact title in the specified account/category.
@@ -164,17 +171,21 @@ def check_stock(account) -> None:
                     if stock == 0:
                         state = "inactive"
                     elif auto_paused:
-                        if fields.fields.get("active") != "on":
+                        if fields.fields.get("active") != "on" or fields.amount != stock:
                             fields.active = True
-                            fields.amount = max(1, min(getattr(fields, "amount", None) or stock, stock))
+                            fields.amount = stock
                             account.save_lot(fields, locale="en")
                             saved = account.get_lot_fields(offer_id)
-                            if saved.fields.get("active") != "on":
+                            if saved.fields.get("active") != "on" or saved.amount != stock:
                                 raise ValueError("Reactivation not confirmed")
                             logger.info("Reactivated FunPay offer %s: supplier product %s is back in stock.",
                                         offer_id, mapping["product"])
                         auto_paused = 0
                 with database() as db:
+                    if stock == 0:
+                        # Start only after the offer is confirmed inactive. Existing
+                        # installations have no reliable historical disable timestamp.
+                        db.execute('UPDATE mappings SET out_of_stock_since=COALESCE(out_of_stock_since,?) WHERE account=? AND node=? AND product=? AND provider=?',(time.time(),*identity))
                     db.execute("""UPDATE mappings SET offer_id=?,last_stock=?,checked=?,state=?,last_error=CASE WHEN last_error LIKE 'Metadata:%' THEN last_error ELSE '' END,auto_paused=?
                         WHERE account=? AND node=? AND product=? AND provider=?""",
                         (offer_id, stock, time.time(), state, auto_paused, *identity))

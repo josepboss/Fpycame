@@ -154,7 +154,9 @@ document.getElementById('publishForm').addEventListener('submit', () => {
             <td class="p-2"><a class="text-blue-700 underline" href="{{ mapping.source_url }}" target="_blank" rel="noopener">{{ mapping.provider }} #{{ mapping.product }}</a></td>
             <td class="p-2">{% if mapping.offer_id %}<a class="text-blue-700 underline" href="https://funpay.com/en/lots/offerEdit?node={{ mapping.node }}&amp;offer={{ mapping.offer_id }}" target="_blank" rel="noopener">#{{ mapping.offer_id }}</a>{% else %}{{ _('oi_stock_pending') }}{% endif %}</td>
             <td class="p-2">{{ mapping.last_stock if mapping.last_stock is not none else '—' }}</td>
-            <td class="p-2">{{ _('oi_stock_error') if mapping.last_error else (_('oi_stock_stale') if mapping.stale else _('oi_stock_' + mapping.state)) }}</td>
+            <td class="p-2">{{ _('oi_stock_error') if mapping.last_error else (_('oi_stock_stale') if mapping.stale else _('oi_stock_' + mapping.state)) }}
+                {% if mapping.inactive_duration %}<div class="text-sm text-gray-500">{{ mapping.inactive_duration }}</div>{% endif %}
+            </td>
             <td class="p-2">{{ mapping.checked|timestamp_to_str if mapping.checked else '—' }}</td>
             <td class="p-2">{{ mapping.supplier_price or '—' }} {{ 'USD' if mapping.provider == 'hstore' else 'RUB' }}</td>
             <td class="p-2"><form action="/imports/markup" method="post" class="flex gap-2 items-center">

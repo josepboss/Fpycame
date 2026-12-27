@@ -73,8 +73,20 @@ def render(request: Request, **context) -> Response:
         product['listing'] = listing
         context['product'] = product
     stock_mappings = offer_stock.mappings()
+    now = time.time()
     for mapping in stock_mappings:
-        mapping['stale'] = mapping['checked'] is not None and time.time() - mapping['checked'] > 300
+        mapping['stale'] = mapping['checked'] is not None and now - mapping['checked'] > 300
+        since = mapping.get('out_of_stock_since')
+        if mapping['state'] == 'inactive' and mapping['last_stock'] == 0 and since is not None:
+            days, hours = divmod(int(max(0, now - since) // 3600), 24)
+            if days == hours == 0:
+                mapping['inactive_duration'] = localizer.translate('oi_inactive_under_hour', language=lang)
+            else:
+                parts = [
+                    localizer.translate(f'oi_inactive_{unit}' + ('' if value == 1 else 's'), value, language=lang)
+                    for unit, value in (('day', days), ('hour', hours)) if value
+                ]
+                mapping['inactive_duration'] = localizer.translate('oi_inactive_for', ' '.join(parts), language=lang)
     context.update(request=request, csrf_token=get_csrf_token(), stock_mappings=stock_mappings,
                    _=lambda key: localizer.translate(key, language=lang))
     return templates.TemplateResponse(request=request, name="import_offers.html", context=context)

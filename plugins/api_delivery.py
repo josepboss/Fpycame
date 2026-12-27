@@ -12,6 +12,7 @@ import secrets
 from typing import TYPE_CHECKING, Dict, Any, Optional
 
 import requests
+from plugins.providers import smm
 
 if TYPE_CHECKING:
     from cardinal import Cardinal
@@ -60,7 +61,7 @@ def init_configs():
 
 
 def get_api_keys() -> configparser.ConfigParser:
-    config = configparser.ConfigParser()
+    config = configparser.ConfigParser(interpolation=None)
     config.read(API_KEYS_CFG, encoding="utf-8")
     return config
 
@@ -118,80 +119,45 @@ def hstore_request(method: str, path: str, query: str = "", body: Optional[Dict]
 
 
 def handle_hstore(crd: Cardinal, event: NewOrderEvent) -> bool:
-    """Fetch credentials from HStore and write to stock file."""
-    lot_cfg = get_delivery_config()
-    lot_name = event.config_section_name
-    if not lot_name or lot_name not in lot_cfg:
-        logger.info(f"[API Delivery] Lot {lot_name} not in api_delivery.cfg, skipping HStore.")
-        return False
-
-    product_id = lot_cfg[lot_name].get("product_id")
-    if not product_id:
-        logger.error(f"[API Delivery] product_id missing for {lot_name}.")
-        return False
-
+    """Fetch order-specific items without placing them in shared inventory."""
+    from plugins.providers import hstore_retry
+    cfg = get_delivery_config()
     order = event.order
-    ext_id = f"funpay-{order.id}"
-    body = {
-        "product_id": int(product_id),
-        "quantity": getattr(order, 'amount', 1),
-        "external_order_id": ext_id,
-    }
-
-    idem_key = f"idem-funpay-{order.id}"
-    resp = hstore_request("POST", "/api/v1/orders", body=body, idempotency_key=idem_key)
-
-    if resp and resp.status_code == 409:
-        # Duplicate – recover by lookup
-        resp = hstore_request("GET", "/api/v1/orders/lookup",
-                              query=f"external_order_id={ext_id}")
-
-    if resp and resp.status_code in (200, 201):
-        try:
-            data = resp.json()
-            items = data.get("data", {}).get("delivery", {}).get("items", [])
-            logger.info("[API Delivery] HStore returned %s product record(s).", len(items))
-            if items:
-                ad_cfg = crd.AD_CFG
-                if lot_name in ad_cfg:
-                    stock_file = ad_cfg[lot_name].get("productsFileName", "")
-                    if stock_file:
-                        file_path = f"storage/products/{stock_file}"
-                        with open(file_path, "w", encoding="utf-8") as f:
-                            # Never discard or shorten authentication fields.
-                            f.write("\n".join(items) + "\n")
-                        logger.info(f"[API Delivery] HStore: wrote {len(items)} items to {stock_file}")
-                        return True
-        except (json.JSONDecodeError, KeyError) as e:
-            logger.error(f"[API Delivery] HStore response parse error: {e}")
-    else:
-        if resp is None:
-            logger.error(f"[API Delivery] HStore order {order.id}: network timeout or connection error")
-        else:
-            try:
-                err = resp.json()
-                err_code = err.get("error", {}).get("code", "unknown")
-                err_msg = err.get("error", {}).get("message", "")
-                logger.error(f"[API Delivery] HStore order {order.id}: HTTP {resp.status_code} - {err_code}: {err_msg}")
-            except Exception:
-                logger.error(f"[API Delivery] HStore order {order.id}: HTTP {resp.status_code}")
-    return False
+    identity = (crd.account.id, order.id)
+    event.error = 1
+    event.error_text = "HStore delivery needs review."
+    product = int(cfg[event.config_section_name]["product_id"])
+    quantity = order.amount or 1
+    retry = getattr(event, 'hstore_retry', False)
+    if not hstore_retry.claim(*identity, product, quantity, retry):
+        return False
+    outcome, items = hstore_retry.fetch_items(hstore_request, order.id, product, quantity, retry)
+    if items is None:
+        hstore_retry.finish(*identity, outcome)
+        if outcome == 'insufficient_balance':
+            event.error_text = "HStore wallet balance is too low, or the retry lookup is unavailable."
+            event.hstore_retry_available = True
+        return False
+    event.hstore_items = items
+    event.error = 0
+    event.api_delivery_blocked = False
+    return True
 
 
 # ---------------------------------------------------------------------------
 # SMMCost Provider
 # ---------------------------------------------------------------------------
 
-def smmcost_request(params: Dict) -> Optional[requests.Response]:
+def smm_request(provider: str, params: Dict) -> Optional[requests.Response]:
     keys = get_api_keys()
-    if "smmcost" not in keys or not keys["smmcost"].get("api_key"):
-        logger.error("SMMCost API key not configured.")
+    if provider not in smm.panels() or not keys.get(provider, "api_key", fallback=""):
+        logger.error("SMM provider API key not configured.")
         return None
-    params["key"] = keys["smmcost"]["api_key"]
+    params = {**params, "key": keys[provider]["api_key"]}
     try:
-        return requests.post("https://smmcost.com/api/v2", data=params, timeout=30)
+        return smm.post(smm.panels()[provider], params, 30)
     except requests.RequestException as e:
-        logger.error(f"SMMCost request failed: {e}")
+        logger.warning("SMM request failed (%s).", type(e).__name__)
         return None
 
 
@@ -201,8 +167,12 @@ def _on_confirmed(buyer: str, session: Dict):
     cfg = get_delivery_config()
     lot_name = session['lot_name']
     service_id = cfg[lot_name].get('service_id', '') if lot_name in cfg else ''
+    provider = session["provider"]
+    if lot_name not in cfg or cfg[lot_name].get("provider") != provider or not cfg[lot_name].getboolean("enabled", fallback=True):
+        return
     threading.Thread(target=place, args=(session['cardinal'], session['order'], service_id,
-        session['quantity'], session['candidate'], smmcost_request), daemon=True).start()
+        session['quantity'], session['candidate'], lambda params: smm_request(provider, params)),
+        kwargs={'provider': provider}, daemon=True).start()
 
 
 # ---------------------------------------------------------------------------
@@ -212,7 +182,7 @@ def _on_confirmed(buyer: str, session: Dict):
 def post_init_handler(crd: Cardinal):
     init_configs()
     from plugins.providers.smm_orders import start_monitor
-    start_monitor(crd, smmcost_request, lambda: UUID in crd.plugins and crd.plugins[UUID].enabled)
+    start_monitor(crd, smm_request, lambda: UUID in crd.plugins and crd.plugins[UUID].enabled)
     def resume_loop() -> None:
         from plugins.providers.fulfillment import resume_pending
         while True:
@@ -233,11 +203,13 @@ def new_order_handler(crd: Cardinal, event: NewOrderEvent):
     lot_name = event.config_section_name
     if not lot_name or lot_name not in cfg:
         return
-    if cfg[lot_name].get("provider") != "smmcost":
+    if cfg[lot_name].get("provider") not in smm.panels():
         return
     if not cfg[lot_name].getboolean("enabled", fallback=True):
         return
 
+    if crd.bl_delivery_enabled and event.order.buyer_username in crd.blacklist:
+        return
     buyer = event.order.buyer_username
 
     def _start():
@@ -246,8 +218,9 @@ def new_order_handler(crd: Cardinal, event: NewOrderEvent):
                 "state": "asking",
                 "order": event.order,
                 "lot_name": lot_name,
+                "provider": cfg[lot_name]["provider"],
                 "cardinal": crd,
-                "quantity": getattr(event.order, 'amount', 1),
+                "quantity": getattr(event.order, 'amount', None) or 1,
                 "candidate": None,
                 "expires_at": time.time() + 600,
             }
@@ -367,7 +340,7 @@ def pre_delivery_handler(crd: Cardinal, event: NewOrderEvent):
         return
 
     # For smmcost: write placeholder so Cardinal sends interim message
-    if provider == "smmcost":
+    if provider in smm.panels():
         ad_cfg = crd.AD_CFG
         if lot_name in ad_cfg:
             stock_file = ad_cfg[lot_name].get("productsFileName")

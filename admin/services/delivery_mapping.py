@@ -1,5 +1,6 @@
 """Delivery configuration shared by manual lot mapping and HStore imports."""
 from __future__ import annotations
+from plugins.providers import smm
 
 import configparser
 import hashlib
@@ -72,7 +73,7 @@ def save_delivery_mapping(title: str, provider: str, item_id: str, enabled: bool
         if title not in api:
             api.add_section(title)
         api[title]['provider'] = provider
-        id_key, old_key = ('service_id', 'product_id') if provider == 'smmcost' else ('product_id', 'service_id')
+        id_key, old_key = ('service_id', 'product_id') if provider in smm.panels() else ('product_id', 'service_id')
         api[title][id_key] = item_id
         api[title].pop(old_key, None)
         api[title]['enabled'] = '1' if enabled else '0'

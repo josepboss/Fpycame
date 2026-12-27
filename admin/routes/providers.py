@@ -4,6 +4,9 @@ import configparser
 from fastapi import APIRouter, Request, Form
 from fastapi.responses import RedirectResponse, JSONResponse
 from admin.templating import templates
+from admin.auth import translate
+
+from plugins.providers import smm
 
 router = APIRouter()
 
@@ -39,7 +42,8 @@ def _get_providers_data():
     api_cfg.read(API_KEYS_CFG, encoding="utf-8")
 
     providers = {}
-    for name in ["hstore", "smmcost", "dark", "djekxa"]:
+    panels = smm.panels()
+    for name in ["hstore", *panels, "dark", "djekxa"]:
         pc = pcfg.get(name, {})
         hc = hcache.get(name, {})
 
@@ -54,7 +58,8 @@ def _get_providers_data():
             creds["api_secret"] = api_cfg[name].get("api_secret", "")
 
         providers[name] = {
-            "domain": pc.get("active_domain", f"{name}.com"),
+            "panel": name in panels,
+            "domain": panels.get(name) or pc.get("active_domain", f"{name}.com"),
             "domains": pc.get("domains", []),
             "rate_limit": pc.get("rate_limit", 5),
             "auth_type": pc.get("auth_type", "key"),
@@ -66,7 +71,7 @@ def _get_providers_data():
             "failed_order_count": hc.get("failed_order_count", 0),
             "successful_order_count": hc.get("successful_order_count", 0),
             "consecutive_failures": hc.get("consecutive_failures", 0),
-            "api_key": creds.get("api_key", ""),
+            "api_key": "" if name in panels else creds.get("api_key", ""),
             "api_secret": creds.get("api_secret", ""),
         }
 
@@ -81,7 +86,7 @@ def _get_providers_data():
 @router.get("/")
 async def provider_dashboard(request: Request):
     data = _get_providers_data()
-    return templates.TemplateResponse(request=request, name="providers.html", context={"request": request, **data})
+    return templates.TemplateResponse(request=request, name="providers.html", context={"request": request, "_": translate, **data})
 
 
 @router.post("/save_api_keys")
@@ -91,7 +96,7 @@ async def save_api_keys(request: Request) -> RedirectResponse:
     cfg = _load_json(PROVIDERS_CFG)
     api_cfg = configparser.ConfigParser(interpolation=None)
     api_cfg.read(API_KEYS_CFG, encoding='utf-8')
-    for name in ('hstore', 'dark', 'djekxa', 'smmcost'):
+    for name in ('hstore', 'dark', 'djekxa', 'smmcost', 'ozsm'):
         fields = [('api_key', f'{name}_key')]
         if name == 'hstore':
             fields.append(('api_secret', 'hstore_secret'))

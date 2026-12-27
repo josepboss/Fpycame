@@ -7,3 +7,7 @@ storage/cache/offer_locks/
 configs/discord_confirmation.cfg
 storage/cache/discord_confirmation.sqlite3*
 storage/cache/csrf_token.txt
+
+storage/cache/twitch_pool.sqlite3*
+
+configs/api_keys.cfg

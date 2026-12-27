@@ -1,0 +1,111 @@
+{% extends 'base.html' %}
+{% block content %}
+<h1 class="text-2xl font-bold mb-3">{{ _('tp_heading') }}</h1>
+<p class="text-gray-600 mb-4">{{ _('tp_intro') }}</p>
+{% if error %}<p class="bg-red-50 text-red-700 p-3 mb-4">{{ _(error) }}</p>{% endif %}
+{% if saved %}<p class="text-green-700 mb-4">{{ _('tp_saved') }}</p>{% endif %}
+<form method="post" action="/twitch/save" class="border rounded p-4 mb-6 grid md:grid-cols-2 gap-3">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<label>{{ _('tp_title') }}<input name="title" required maxlength="200" class="border p-2 w-full rounded"></label>
+<label>{{ _('tp_panel') }}<select name="provider" class="border p-2 w-full rounded">{% for id, label in panels.items() %}<option value="{{ id }}">{{ label }}</option>{% endfor %}</select></label>
+<label>{{ _('tp_service') }}<input name="service" required inputmode="numeric" class="border p-2 w-full rounded"></label>
+<label>{{ _('tp_quantity') }}<input name="quantity" type="number" min="1" max="1000000" required class="border p-2 w-full rounded"></label>
+<label>{{ _('tp_minimum') }}<input name="minimum" type="number" min="1" max="100" value="5" required class="border p-2 w-full rounded"></label>
+<label class="p-2"><input type="checkbox" name="enabled" value="true"> {{ _('tp_paid_enable') }}</label>
+<button class="bg-blue-600 text-white rounded p-2">{{ _('tp_save') }}</button>
+</form>
+{% for pool in pools %}
+<section class="border rounded p-4 mb-6">
+<h2 class="font-bold text-xl mb-2">{{ pool.title }}</h2>
+<p class="mb-3">{{ pool.provider }} · {{ _('tp_service') }}: {{ pool.service }} · {{ _('tp_ready') }}: <b>{{ pool.ready }}</b> / {{ pool.minimum }} · {{ _('tp_queued') }}: {{ pool.counts.get('queued',0) }} · {{ _('tp_pending') }}: {{ pool.counts.get('pending',0) }} · {{ _('tp_paused') if not pool.enabled else _('tp_enabled') }}</p>
+{% if pool.last_error %}<p class="text-red-700 mb-3">{{ _('tp_error_'+pool.last_error) }}</p>{% endif %}
+<form method="post" action="/twitch/save" class="flex flex-wrap gap-2 mb-4">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="title" value="{{ pool.title }}"><input type="hidden" name="provider" value="{{ pool.provider }}"><input type="hidden" name="service" value="{{ pool.service }}"><input type="hidden" name="quantity" value="{{ pool.quantity }}"><input type="hidden" name="minimum" value="{{ pool.minimum }}">
+<label><input type="checkbox" name="enabled" value="true" {% if pool.enabled %}checked{% endif %}> {{ _('tp_paid_enable') }}</label><button class="border rounded px-3 py-1">{{ _('tp_resume') }}</button>
+</form>
+<section id="ready-{{ pool.id }}" class="border rounded mb-4 p-3">
+<h3 class="font-semibold">{{ _('tp_inventory') }} ({{ pool.inventory|length }})</h3>
+{% if pool.enabled %}<p class="text-sm text-gray-600 my-2">{{ _('tp_replace_note') }}</p>{% endif %}
+<form action="/twitch/remove-ready" method="post" class="ready-batch mt-3">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<input type="hidden" name="pool_id" value="{{ pool.id }}">
+<div class="flex flex-wrap gap-3 items-center justify-between py-2">
+<label class="cursor-pointer"><input type="checkbox" data-all> {{ _('tp_select_all') }}</label>
+<button type="submit" class="bg-blue-700 text-white rounded px-3 py-2 disabled:opacity-50" disabled>{{ _('tp_mark_used') }} (<span data-count>0</span>)</button>
+</div>
+{% for account in pool.inventory %}
+<label class="flex items-center gap-3 border-t py-2">
+{% if account.state == 'exported' %}
+<input type="checkbox" name="account_id" value="{{ account.id }}">
+{% else %}
+<span class="text-amber-700">{{ _('tp_retiring') }}</span>
+{% endif %}
+<span class="font-mono select-all">{{ account.username }}</span>
+</label>
+{% endfor %}
+</form>
+</section>
+<details class="mb-4"><summary>{{ _('tp_upload') }}</summary>
+<form method="post" action="/twitch/accounts" class="mt-2">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="pool_id" value="{{ pool.id }}">
+<p class="text-sm text-gray-600 mb-2">{{ _('tp_format') }}</p>
+<textarea name="accounts" required rows="5" autocomplete="off" spellcheck="false" class="border rounded p-2 w-full" placeholder="username:password&#10;username:password:token"></textarea>
+<button class="bg-green-600 text-white rounded p-2 mt-2">{{ _('tp_upload') }}</button>
+</form></details>
+{% if pool.jobs %}<div class="overflow-x-auto"><table class="w-full text-left"><thead><tr><th>{{ _('tp_username') }}</th><th>{{ _('tp_state') }}</th><th>{{ _('tp_order') }}</th></tr></thead><tbody>
+{% for job in pool.jobs %}
+<tr class="border-t"><td class="py-2">{{ job.username }}</td><td>{{ _('tp_state_'+job.state) }}</td>
+<td>{{ job.supplier_order or '—' }} · {{ panels.get(job.provider, job.provider) }} · {{ job.service }}</td></tr>
+{% if job.state in ('partial','canceled') %}
+<tr><td colspan="3" class="pb-4">
+<form method="post" action="/twitch/review" class="rounded border bg-yellow-50 p-3">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<input type="hidden" name="pool_id" value="{{ pool.id }}">
+<input type="hidden" name="job_id" value="{{ job.id }}">
+<input type="hidden" name="order" value="{{ job.supplier_order }}">
+<input type="hidden" name="original_provider" value="{{ job.provider }}">
+<div class="flex flex-wrap gap-3 items-center">
+<button name="action" value="invalid" formnovalidate class="border bg-white text-red-700 rounded p-2" onclick="return confirm(this.innerText + ' · {{ job.username }}?')">{{ _('tp_invalid_account') }}</button>
+<button name="action" value="complete" formnovalidate class="border bg-white text-green-700 rounded p-2" onclick="return confirm(this.innerText + ' · {{ job.username }}?')">{{ _('tp_manual_stock') }}</button>
+</div>
+{% if pool.enabled %}
+<details class="mt-2"><summary class="cursor-pointer text-blue-700">{{ _('tp_retry') }}</summary>
+<p class="my-2 text-sm">{{ _('tp_retry_note') }}</p>
+<div class="flex flex-wrap gap-2 items-end">
+<label>{{ _('tp_panel') }}<select name="provider" class="block border rounded p-2">{% for id,label in panels.items() %}<option value="{{ id }}" {% if id == job.provider %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+<label>{{ _('tp_service') }}<input name="service" class="block border rounded p-2" required pattern="[1-9][0-9]{0,9}" value="{{ job.service }}"></label>
+<label>{{ _('tp_quantity') }}<input type="number" name="quantity" required min="1" max="1000000" class="block border rounded p-2" value="{{ job.quantity }}"></label>
+<button name="action" value="retry" class="bg-blue-600 text-white rounded p-2">{{ _('tp_retry') }}</button>
+</div></details>
+{% endif %}
+</form></td></tr>
+{% endif %}
+{% endfor %}
+</tbody></table></div>{% endif %}
+</section>
+{% endfor %}
+<script>
+document.querySelectorAll('.ready-batch').forEach(form => {
+    const all = form.querySelector('[data-all]');
+    const items = Array.from(form.querySelectorAll('[name="account_id"]'));
+    const submit = form.querySelector('button[type="submit"]');
+    const update = () => {
+        const count = items.filter(item => item.checked).length;
+        all.disabled = !items.length;
+        all.checked = count > 0 && count === items.length;
+        all.indeterminate = count > 0 && count < items.length;
+        form.querySelector('[data-count]').textContent = count;
+        submit.disabled = !count;
+    };
+    form.addEventListener('change', event => {
+        if (event.target === all) items.forEach(item => item.checked = all.checked);
+        update();
+    });
+    form.addEventListener('submit', event => {
+        if (!window.confirm(submit.textContent.trim() + '?')) event.preventDefault();
+        else submit.disabled = true;
+    });
+    update();
+});
+</script>
+{% endblock %}

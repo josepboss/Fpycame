@@ -14,7 +14,7 @@
         <input type="text" name="lot_name" placeholder="Lot Name (Exact FunPay Title)" class="border p-2 rounded" required>
         <select name="provider" class="border p-2 rounded" id="providerSelect" onchange="updateIdHint()">
             <option value="hstore">HStore</option>
-            <option value="smmcost">SMMCost</option>
+            {% for id, label in panels.items() %}<option value="{{ id }}">{{ label }}</option>{% endfor %}
             <option value="dark">Dark Shopping</option>
             <option value="djekxa">Djekxa</option>
         </select>
@@ -72,8 +72,8 @@
 function updateIdHint() {
     var provider = document.getElementById('providerSelect').value;
     var input = document.getElementById('itemId');
-    if (provider === 'smmcost') {
-        input.placeholder = 'Service ID (from SMMCost)';
+    if ({{ panels.keys()|list|tojson }}.includes(provider)) {
+        input.placeholder = 'Service ID (from provider)';
     } else {
         input.placeholder = 'Product ID (from provider)';
     }

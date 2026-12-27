@@ -99,7 +99,7 @@ class SupplierTests(unittest.TestCase):
             with patch.object(stock,'fetch_live_stock',return_value=p.stock):stock.check_stock(account)
             self.assertFalse(active.active)
             p.stock=5
-            restored=SimpleNamespace(fields={'active':'on'})
+            restored=SimpleNamespace(fields={'active':'on'},amount=5)
             account.get_lot_fields.side_effect=[inactive,restored]
             with patch.object(stock,'fetch_live_stock',return_value=p.stock):stock.check_stock(account)
             self.assertTrue(inactive.active)

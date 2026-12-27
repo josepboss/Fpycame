@@ -896,6 +896,61 @@ class TGBot:
         self.bot.edit_message_reply_markup(c.message.chat.id, c.message.id, reply_markup=keyboard)
         self.bot.answer_callback_query(c.id)
 
+    def show_hstore_retry(self, message: Message) -> None:
+        from plugins.providers.hstore_retry import state
+        if message.from_user.id not in self.authorized_users or message.chat.type != 'private':
+            return
+        args = message.text.split()
+        order_id = args[1].lstrip('#').upper() if len(args) == 2 else ''
+        if not re.fullmatch(r'[A-Z0-9]{8}', order_id):
+            self.bot.send_message(message.chat.id, _("hstore_retry_usage"))
+            return
+        if state(self.cardinal.account.id, order_id) != 'insufficient_balance':
+            self.bot.send_message(message.chat.id, _("hstore_retry_unavailable"))
+            return
+        self.bot.send_message(message.chat.id, _("hstore_retry_prompt", order_id),
+                              reply_markup=kb.hstore_retry_button(order_id))
+
+    def retry_hstore_delivery(self, call: CallbackQuery) -> None:
+        from FunPayAPI.common.enums import OrderStatuses
+        from FunPayAPI.updater.events import NewOrderEvent
+        from plugins.api_delivery import get_delivery_config
+        from plugins.providers.hstore_retry import state
+        from handlers import deliver_product_handler, setup_event_attributes_handler
+
+        if call.from_user.id not in self.authorized_users or call.message.chat.type != 'private':
+            return
+        order_id = call.data.split(':', 1)[1]
+        c = self.cardinal
+        if not re.fullmatch(r'[A-Z0-9]{8}', order_id) or state(c.account.id, order_id) != 'insufficient_balance':
+            self.bot.answer_callback_query(call.id, _("hstore_retry_unavailable"), show_alert=True)
+            return
+        self.bot.answer_callback_query(call.id, _("hstore_retry_checking"))
+        text = _("hstore_retry_unavailable")
+        try:
+            full = c.account.get_order(order_id)
+            if full.status == OrderStatuses.PAID and full.seller_id == c.account.id and not full.order_secrets:
+                shortcut = next((o for o in c.account.get_sales(id=order_id)[1]
+                                 if o.id == order_id and o.status == OrderStatuses.PAID), None)
+                if shortcut is not None:
+                    event = NewOrderEvent('hstore-manual-retry', shortcut)
+                    setup_event_attributes_handler(c, event)
+                    cfg = get_delivery_config()
+                    name = event.config_section_name
+                    if (name in cfg and cfg[name].get('provider') == 'hstore'
+                            and cfg[name].getboolean('enabled', fallback=True)
+                            and not getattr(event.lot_shortcut, 'auto', False)):
+                        event.hstore_retry = True
+                        deliver_product_handler(c, event)
+                        if event.delivered:
+                            text = _("hstore_retry_delivered", order_id)
+                        elif getattr(event, 'hstore_retry_available', False):
+                            text = _("hstore_retry_prompt", order_id)
+        except Exception as exc:
+            logger.warning('HStore retry stopped (%s).', type(exc).__name__)
+        keyboard = kb.hstore_retry_button(order_id) if state(c.account.id, order_id) == 'insufficient_balance' else None
+        self.bot.send_message(call.message.chat.id, text, reply_markup=keyboard)
+
     def open_order_menu(self, c: CallbackQuery):
         split = c.data.split(":")
         node_id, username, order_id, no_refund = int(split[1]), split[2], split[3], bool(int(split[4]))
@@ -1100,6 +1155,8 @@ class TGBot:
         self.cbq_handler(self.extend_new_message_notification, lambda c: c.data.startswith(f"{CBT.EXTEND_CHAT}:"))
         self.msg_handler(self.send_funpay_message,
                          func=lambda m: self.check_state(m.chat.id, m.from_user.id, CBT.SEND_FP_MESSAGE))
+        self.msg_handler(self.show_hstore_retry, commands=["retry_delivery"])
+        self.cbq_handler(self.retry_hstore_delivery, lambda c: c.data.startswith("hstore_retry:"))
         self.cbq_handler(self.ask_confirm_refund, lambda c: c.data.startswith(f"{CBT.REQUEST_REFUND}:"))
         self.cbq_handler(self.cancel_refund, lambda c: c.data.startswith(f"{CBT.REFUND_CANCELLED}:"))
         self.cbq_handler(self.refund, lambda c: c.data.startswith(f"{CBT.REFUND_CONFIRMED}:"))

@@ -894,3 +894,128 @@ private_bot_short_description = 'Private FunPay sales assistant'
 private_bot_description = 'Private control panel for your FunPay account and automatic deliveries.'
 
 private_announcements_disabled = 'Upstream advertising and remote announcements are disabled in this custom version.'
+
+oi_long_disabled_alert = '⚠️ <b>Offer disabled for 15+ days</b>\n\n{}\nSupplier: {} · Product #{}\nVerified out of stock and inactive for {} days.\n\n<a href="{}">Supplier product</a> · <a href="https://funpay.com/en/lots/offerEdit?node={}&amp;offer={}">FunPay offer</a>\n\nConsider removing it through /imports and replacing it. Nothing has been deleted automatically.'
+
+oi_inactive_for = 'For {}'
+
+oi_inactive_day = '{} day'
+
+oi_inactive_days = '{} days'
+
+oi_inactive_hour = '{} hour'
+
+oi_inactive_hours = '{} hours'
+
+oi_inactive_under_hour = 'For less than an hour'
+
+hstore_retry_button = "Retry HStore delivery"
+hstore_retry_usage = "Use /retry_delivery ORDER_ID."
+hstore_retry_unavailable = "Retry unavailable. Check the order, mapping and HStore purchase history before sending anything."
+hstore_retry_prompt = "Order #{}: retry only after topping up HStore and checking the buyer has not already received the item."
+hstore_retry_checking = "Checking the order and HStore purchase history…"
+hstore_retry_delivered = "Order #{} delivered."
+
+tp_heading = 'Twitch replenishment'
+
+tp_intro = 'Upload unused accounts separately from delivery stock. Only accounts reported Completed by the SMM panel enter delivery. Set a panel service ID, boost quantity per account, and minimum ready stock. Pending boosts count toward the minimum to prevent over-ordering. Configure panel keys in Settings. Enabling this spends panel balance automatically; pausing stops new boosts while existing orders continue to be checked.'
+
+tp_title = 'Exact FunPay offer title'
+
+tp_panel = 'SMM panel'
+
+tp_service = 'Service ID'
+
+tp_quantity = 'Boost quantity per account'
+
+tp_minimum = 'Minimum ready accounts'
+
+tp_paid_enable = 'Enable paid automatic replenishment'
+
+tp_save = 'Save pool'
+
+tp_ready = 'Ready'
+
+tp_queued = 'Unused'
+
+tp_pending = 'Boosting'
+
+tp_paused = 'New boosts paused'
+
+tp_enabled = 'Replenishment enabled'
+
+tp_resume = 'Save / resume after fixing an error'
+
+tp_upload = 'Import unused accounts'
+
+tp_format = 'One account per line: username:password or username:password:token. Passwords and tokens are stored privately and are never sent to the SMM panel. Duplicate usernames are rejected across all pools.'
+
+tp_username = 'Username'
+
+tp_state = 'State'
+
+tp_order = 'Panel order ID'
+
+tp_saved = 'Saved. The worker checks stock every 30 seconds and after deliveries.'
+
+tp_invalid = 'Enter a valid title, panel, service ID, quantity, and minimum (1–100).'
+
+tp_accounts_invalid = 'Invalid account format, duplicate lines, or empty input. Nothing was imported.'
+
+tp_duplicate = 'A username already exists in this import or another pool. Nothing was imported.'
+
+tp_mapping_error = 'This title or inventory file belongs to another mapping. Use a dedicated Twitch offer.'
+
+tp_save_failed = 'Could not save. Check account configuration and Cardinal logs.'
+
+tp_error_mapping = 'Delivery mapping is missing, disabled, or changed. New boosts are blocked.'
+
+tp_error_service = 'Could not verify an available Twitch Default service or quantity limits. Check API key/service ID, then save to resume.'
+
+tp_error_review = 'A purchase or stock update needs review. Check the panel and inventory before taking further action. It will not be retried automatically.'
+
+tp_error_worker = 'Worker error. Check Cardinal logs and pending panel orders before resuming.'
+
+tp_error_empty = 'No unused accounts remain. Import more accounts to resume replenishment.'
+
+tp_error_rejected = 'The panel rejected the order. Check balance and service settings, then save to resume.'
+
+tp_alert = '⚠️ Twitch replenishment: {}\n{}'
+
+tp_state_creating = 'Verifying placement — review if interrupted'
+
+tp_state_pending = 'Boosting'
+
+tp_state_completed = 'Completed; waiting for stock transfer'
+
+tp_state_publishing = 'Stock transfer needs review if interrupted'
+
+tp_state_review = 'Manual review'
+
+tp_key_hint = 'Leave blank to keep the saved API key'
+
+panel_manage = 'SMM panels'
+panel_note = 'Enter a domain and key to add a panel or update its key. We check the balance at /api/v2 without placing an order.'
+panel_domain = 'Panel domain'
+panel_save = 'Verify and save'
+panel_saved = 'Panel verified and saved. Available in Twitch and Lots.'
+panel_failed = 'Could not verify the balance. Check the domain, API key and panel access. No key was changed.'
+panel_key = 'Key saved'
+panel_missing = 'No key'
+tp_state_canceled = 'Canceled · Review'
+tp_state_partial = 'Partial · Review'
+tp_state_retrying = 'Retry in progress · Check panel if interrupted'
+tp_invalid_account = 'Mark invalid and remove'
+tp_manual_stock = 'Completed manually · Add to stock'
+tp_retry = 'Place paid retry'
+tp_retry_note = 'This places one new order for this account even if stock is full. For partial orders, enter only the remaining quantity. Pool defaults stay unchanged.'
+tp_stale = 'This order has already changed. Refresh before trying again.'
+tp_retry_invalid = 'Enable the pool and verify the Twitch service and quantity.'
+tp_retry_rejected = 'The panel declined the retry. The account remains in review.'
+tp_inventory = 'Ready accounts in Cardinal'
+tp_replace_note = 'Removing an account can trigger a paid replacement on the next stock check.'
+tp_remove_ready = 'Remove from stock'
+tp_confirm_remove = 'Confirm removal'
+tp_retiring = 'Removal queued'
+tp_select_all = 'Select all'
+tp_mark_used = 'Mark selected as used'

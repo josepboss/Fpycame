@@ -33,6 +33,8 @@ def database() -> Iterator[sqlite3.Connection]:
                 buyer TEXT NOT NULL, quantity INTEGER NOT NULL, supplier_order TEXT,
                 state TEXT NOT NULL, last_status TEXT, next_check REAL NOT NULL DEFAULT 0,
                 notified INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(account,funpay))''')
+            if 'provider' not in {row[1] for row in db.execute('PRAGMA table_info(orders)')}:
+                db.execute("ALTER TABLE orders ADD COLUMN provider TEXT NOT NULL DEFAULT 'smmcost'")
             yield db
     finally:
         db.close()
@@ -44,13 +46,13 @@ def message(crd: Cardinal, row: dict, key: str, *args: object) -> None:
 
 
 def place(crd: Cardinal, order: Any, service_id: str, quantity: int, link: str,
-          request: Callable) -> None:
+          request: Callable, *, provider: str = "smmcost") -> None:
     identity = (crd.account.id, order.id)
     row = {'chat': order.chat_id, 'buyer': order.buyer_username, 'quantity': quantity}
     with database() as db:
         inserted = db.execute('''INSERT OR IGNORE INTO orders
-            (account,funpay,chat,buyer,quantity,state) VALUES (?,?,?,?,?,'creating')''',
-            (*identity, row['chat'], row['buyer'], quantity))
+            (account,funpay,chat,buyer,quantity,state,provider) VALUES (?,?,?,?,?,'creating',?)''',
+            (*identity, row['chat'], row['buyer'], quantity, provider))
         if inserted.rowcount != 1:
             # Duplicate confirmations, restarts and uncertain responses never buy again.
             return
@@ -77,10 +79,10 @@ def place(crd: Cardinal, order: Any, service_id: str, quantity: int, link: str,
     message(crd, row, key, quantity) if state == 'pending' else message(crd, row, key)
 
 
-def check_pending(crd: Cardinal, request: Callable) -> None:
+def check_pending(crd: Cardinal, request: Callable, *, provider: str = "smmcost") -> None:
     with database() as db:
-        rows = db.execute("SELECT * FROM orders WHERE account=? AND state='pending' AND next_check<=?",
-                          (crd.account.id, time.time())).fetchall()
+        rows = db.execute("SELECT * FROM orders WHERE account=? AND state='pending' AND next_check<=? AND provider=?",
+                          (crd.account.id, time.time(), provider)).fetchall()
     for raw in rows:
         row = dict(raw)
         identity = (row['account'], row['funpay'])
@@ -135,7 +137,9 @@ def start_monitor(crd: Cardinal, request: Callable, enabled: Callable[[], bool])
         while True:
             try:
                 if enabled():
-                    check_pending(crd, request)
+                    from plugins.providers.smm import panels
+                    for provider in panels():
+                        check_pending(crd, lambda params: request(provider, params), provider=provider)
             except Exception as exc:
                 logger.warning('SMM monitor check deferred (%s).', type(exc).__name__)
             time.sleep(60)

@@ -319,7 +319,7 @@ class LongDeliveryTests(unittest.TestCase):
         self.assertTrue(all(len(p.encode('utf-16-le'))//2<=1800 for p in pieces))
         self.assertEqual(Cardinal.split_text('A'*2001),['A'*2001])
 
-    def test_hstore_stock_retains_complete_original_data(self):
+    def test_hstore_keeps_complete_records_bound_to_order(self):
         import plugins.api_delivery as plugin
         with tempfile.TemporaryDirectory() as folder:
             original='user:pass|'+('refresh-token-'*100)+'|client:ct0:token'
@@ -330,14 +330,13 @@ class LongDeliveryTests(unittest.TestCase):
             event=SimpleNamespace(config_section_name='Lot',order=SimpleNamespace(id='TEST',amount=1))
             response=Mock(status_code=200)
             response.json.return_value={'data':{'delivery':{'items':[original]}}}
-            # The plugin uses a relative stock directory; intercept only its open.
-            target=Path(folder)/'delivery.txt'
-            builtin_open=open
-            def redirected(path,*args,**kwargs):
-                return builtin_open(target if str(path)=='storage/products/delivery.txt' else path,*args,**kwargs)
-            with patch.object(plugin,'get_delivery_config',return_value=cfg),patch.object(plugin,'hstore_request',return_value=response),patch('builtins.open',side_effect=redirected):
-                self.assertTrue(plugin.handle_hstore(SimpleNamespace(AD_CFG=ad),event))
-            self.assertEqual(target.read_text(),original+'\n')
+            from plugins.providers import hstore_retry
+            with patch.object(hstore_retry,'DB_PATH',Path(folder)/'attempts.db'), patch.object(plugin,'get_delivery_config',return_value=cfg), patch.object(plugin,'hstore_request',return_value=response):
+                crd=SimpleNamespace(account=SimpleNamespace(id=1),AD_CFG=ad)
+                self.assertTrue(plugin.handle_hstore(crd,event))
+                self.assertEqual(event.hstore_items,[original])
+                self.assertFalse(plugin.handle_hstore(crd,event))
+
 
 
 if __name__=='__main__':unittest.main()

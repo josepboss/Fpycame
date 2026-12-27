@@ -12,6 +12,8 @@ from admin.services.delivery_mapping import save_delivery_mapping
 
 from admin.auth import get_csrf_token, validate_csrf_token, translate
 
+from plugins.providers import smm
+
 router = APIRouter()
 
 API_DELIVERY_CFG = "configs/api_delivery.cfg"
@@ -74,7 +76,7 @@ async def list_lots(request: Request, flash: str = ""):
     csrf_token = get_csrf_token()
     return templates.TemplateResponse(request=request, name="lots.html", context={
         "request": request,
-        "lots": lots_list,
+        "lots": lots_list, "panels": smm.options(),
         "_": translate,
         "import_label": Localizer().translate("oi_heading", language="en"),
         "flash": flash,

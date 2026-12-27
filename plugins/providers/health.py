@@ -1,5 +1,6 @@
 """Read-only connectivity checks for the Providers dashboard."""
 from __future__ import annotations
+from plugins.providers import smm
 
 import time
 
@@ -12,9 +13,9 @@ class HealthMonitor:
 
     def run_checks(self) -> None:
         from admin.routes.providers import _load_json, _save_json, HEALTH_CACHE
-        from plugins.api_delivery import hstore_request, smmcost_request
+        from plugins.api_delivery import hstore_request, smm_request
         cache = _load_json(HEALTH_CACHE)
-        for name in ('hstore', 'dark', 'djekxa', 'smmcost'):
+        for name in ('hstore', 'dark', 'djekxa', *smm.panels()):
             previous = cache.get(name, {})
             online = False
             try:
@@ -27,7 +28,7 @@ class HealthMonitor:
                     response = hstore_request('GET', '/api/v1/orders/lookup', query='external_order_id=health-check')
                     online = response is not None and response.status_code in (200, 404)
                 else:
-                    response = smmcost_request({'action': 'balance'})
+                    response = smm_request(name, {'action': 'balance'})
                     online = response is not None and response.status_code == 200 and 'balance' in response.json()
             except Exception:
                 pass

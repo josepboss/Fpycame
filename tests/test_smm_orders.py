@@ -38,6 +38,17 @@ class SMMOrdersTests(unittest.TestCase):
         self.assertEqual(self.row()['state'],'pending')
         self.assertIn('several hours',self.crd.send_message.call_args.args[1])
 
+    def test_ozsm_order_is_polled_only_by_ozsm(self):
+        smm.place(self.crd, self.order, '55', 100, 'demo',
+                  Mock(return_value=self.response({'order': 789})), provider='ozsm')
+        self.due()
+        status = Mock(return_value=self.response({'status': 'In progress'}))
+        smm.check_pending(self.crd, status)
+        status.assert_not_called()
+        smm.check_pending(self.crd, status, provider='ozsm')
+        status.assert_called_once_with({'action': 'status', 'order': '789'})
+        self.assertEqual(self.row()['provider'], 'ozsm')
+
     def test_pending_for_multiple_hours_does_not_send_false_failure(self):
         self.place()
         for status in ['Pending','In progress','Processing','In Progress']:

@@ -83,13 +83,23 @@ class StockMonitorTests(unittest.TestCase):
         stock.check_stock(self.account)
         self.account.reset_mock()
         self.product.stock = 100
-        restored = SimpleNamespace(lot_id=79665384,fields={'node_id':'1259','active':''},active=False,amount=2126)
-        self.account.get_lot_fields.side_effect = [restored, SimpleNamespace(fields={'active':'on'})]
+        restored = SimpleNamespace(lot_id=79665384,fields={'node_id':'1259','active':''},active=False,amount=5)
+        self.account.get_lot_fields.side_effect = [restored, SimpleNamespace(fields={'active':'on'},amount=100)]
         stock.check_stock(self.account)
         self.account.save_lot.assert_called_once_with(restored,locale='en')
         self.assertTrue(restored.active)
         self.assertEqual(restored.amount,100)
         self.assertEqual(stock.mappings(123)[0]['auto_paused'],0)
+
+    def test_reactivation_retries_if_quantity_did_not_persist(self):
+        stock.check_stock(self.account)
+        self.product.stock = 143
+        restored = SimpleNamespace(lot_id=79665384,fields={'node_id':'1259','active':''},active=False,amount=5)
+        self.account.get_lot_fields.side_effect = [restored, SimpleNamespace(fields={'active':'on'},amount=5)]
+        stock.check_stock(self.account)
+        self.assertEqual(restored.amount,143)
+        self.assertEqual(stock.mappings(123)[0]['auto_paused'],1)
+        self.assertTrue(stock.mappings(123)[0]['last_error'])
 
     def test_manually_disabled_offer_stays_disabled_after_restock(self):
         self.fields.fields['active']=''

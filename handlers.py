@@ -554,6 +554,16 @@ def setup_event_attributes_handler(c: Cardinal, e: NewOrderEvent, *args):
         logger.info("Лот найден в конфиге авто-выдачи!")  # todo
 
 
+def local_delivery_disabled(event: NewOrderEvent, section: configparser.SectionProxy) -> bool:
+    """Honor explicit opt-outs even when the profile no longer lists a sold-out lot."""
+    lot = getattr(event, 'lot_shortcut', None)
+    native_twitch = (getattr(getattr(lot, 'subcategory', None), 'id', None) == 736
+                     and getattr(lot, 'auto', False) is True)
+    return (native_twitch
+            or section.getboolean('disableAutoDelivery', fallback=False)
+            or section.getboolean('disable', fallback=False))
+
+
 def send_new_order_notification_handler(c: Cardinal, e: NewOrderEvent, *args):
     """
     Отправляет уведомления о новом заказе в телеграм.
@@ -567,7 +577,7 @@ def send_new_order_notification_handler(c: Cardinal, e: NewOrderEvent, *args):
     else:
         if not c.autodelivery_enabled:
             delivery_info = _("ntfc_new_order_ad_disabled")
-        elif config_obj.getboolean("disable"):
+        elif local_delivery_disabled(e, config_obj):
             delivery_info = _("ntfc_new_order_ad_disabled_for_lot")
         elif c.bl_delivery_enabled and e.order.buyer_username in c.blacklist:
             delivery_info = _("ntfc_new_order_user_blocked")
@@ -598,10 +608,15 @@ def deliver_goods(c: Cardinal, e: NewOrderEvent, *args):
     amount, goods_left, products = 1, -1, []
     chunked = False
     try:
-        if file_name := cfg_obj.get("productsFileName"):
+        supplied = getattr(e, "hstore_items", None)
+        file_name = cfg_obj.get("productsFileName") if supplied is None else None
+        if file_name or supplied is not None:
             if c.multidelivery_enabled and not cfg_obj.getboolean("disableMultiDelivery"):
                 amount = e.order.amount if e.order.amount else 1
-            products, goods_left = cardinal_tools.get_products(f"storage/products/{file_name}", amount)
+            if supplied is not None:
+                products, amount = supplied, len(supplied)
+            else:
+                products, goods_left = cardinal_tools.get_products(f"storage/products/{file_name}", amount)
             product_text, chunked = format_products(products, _, cfg_obj.get("deliveryFormat", ""), split_long=False)
             if not chunked:
                 product_text = product_text.replace("\\n", "\n")
@@ -644,14 +659,14 @@ def deliver_product_handler(c: Cardinal, e: NewOrderEvent, *args) -> None:
 
     if (config_section_obj := getattr(e, "config_section_obj")) is None:
         return
-    if config_section_obj.getboolean("disable"):
+    if local_delivery_disabled(e, config_section_obj):
         logger.info(f"Для лота \"{e.order.description}\" отключена автовыдача.")  # locale
         return
 
     from plugins.api_delivery import get_delivery_config
     cfg = get_delivery_config()
     asynchronous = (e.config_section_name in cfg and
-                    cfg[e.config_section_name].get('provider') in ('dark', 'djekxa'))
+                    cfg[e.config_section_name].get('provider') in ('dark', 'djekxa', 'hstore'))
 
     def process_delivery() -> None:
         from Utils.delivery_tools import stock_delivery_lock
@@ -662,9 +677,15 @@ def deliver_product_handler(c: Cardinal, e: NewOrderEvent, *args) -> None:
             c.run_handlers(c.pre_delivery_handlers, (c, e))
             if not getattr(e, 'api_delivery_blocked', False):
                 deliver_goods(c, e, *args)
+            elif not e.error:
+                e.error = 1
+                e.error_text = _("oi_supplier_delivery_review")
+            if getattr(e, "hstore_items", None) is not None:
+                from plugins.providers.hstore_retry import finish
+                finish(c.account.id, e.order.id, "delivered" if e.delivered else "review")
             c.run_handlers(c.post_delivery_handlers, (c, e))
 
-    if asynchronous:
+    if asynchronous and not getattr(e, "hstore_retry", False):
         from plugins.providers.fulfillment import start_worker
         start_worker(c.account.id, e.order.id, process_delivery)
     else:
@@ -688,8 +709,12 @@ def send_delivery_notification_handler(c: Cardinal, e: NewOrderEvent):
 <code>{utils.escape(getattr(e, "delivery_text"))}</code>\n
 📋 <b><i>Осталось товаров: </i></b>{amount}"""  # locale
 
+    keyboard = None
+    if getattr(e, 'hstore_retry_available', False):
+        from tg_bot.keyboards import hstore_retry_button
+        keyboard = hstore_retry_button(e.order.id)
     Thread(target=c.telegram.send_notification, args=(text,),
-           kwargs={"notification_type": utils.NotificationTypes.delivery}, daemon=True).start()
+           kwargs={"notification_type": utils.NotificationTypes.delivery, "keyboard": keyboard}, daemon=True).start()
 
 def update_current_lots(c: Cardinal, e: NewOrderEvent):
     logger.info("Получаю информацию о лотах...")  # locale

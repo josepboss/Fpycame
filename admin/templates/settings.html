@@ -1,6 +1,24 @@
 {% extends "base.html" %}
 {% block content %}
 <h1 class="text-2xl font-bold mb-4">Settings</h1>
+<section id="panels" class="mb-8 p-4 border rounded">
+    <h2 class="text-xl font-semibold mb-2">{{ _('panel_manage') }}</h2>
+    <p class="mb-3 text-gray-600">{{ _('panel_note') }}</p>
+    {% if request.query_params.get('panel') == 'saved' %}<p class="text-green-700">{{ _('panel_saved') }}</p>
+    {% elif request.query_params.get('panel') == 'failed' %}<p class="text-red-700">{{ _('panel_failed') }}</p>{% endif %}
+    <form action="/settings/panel" method="post" class="flex flex-wrap items-end gap-3 mb-4">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <label class="flex-1">{{ _('panel_domain') }}
+            <input name="domain" list="known-panels" required placeholder="reliablesmm.com" class="border p-2 rounded w-full">
+        </label>
+        <datalist id="known-panels">{% for host in panels %}<option value="{{ host }}">{% endfor %}</datalist>
+        <label class="flex-1">API Key<input type="password" name="api_key" required autocomplete="new-password" class="border p-2 rounded w-full"></label>
+        <button class="bg-blue-600 text-white px-4 py-2 rounded">{{ _('panel_save') }}</button>
+    </form>
+    {% for host, configured in panels.items() %}
+    <div class="flex justify-between border-t py-2">{{ host }}<span class="{{ 'text-green-700' if configured else 'text-gray-500' }}">{{ _('panel_key') if configured else _('panel_missing') }}</span></div>
+    {% endfor %}
+</section>
 
 <div class="mb-8 p-4 border rounded">
     <h2 class="text-xl font-semibold mb-2">{{ _('dc_title') }}</h2>
@@ -42,7 +60,7 @@
         </div>
         <div class="mb-4">
             <label class="block text-gray-700">SMMCost API Key</label>
-            <input type="password" name="smmcost_key" value="{{ smmcost_key }}" class="border p-2 w-full rounded">
+            <input type="password" name="smmcost_key" autocomplete="new-password" placeholder="{{ _('tp_key_hint') }}" class="border p-2 w-full rounded">
         </div>
         <div class="mb-4">
             <label class="block text-gray-700">Dark Shopping API Key</label>
@@ -52,6 +70,11 @@
             <label class="block text-gray-700">Djekxa API Key</label>
             <input type="password" name="djekxa_key" value="{{ djekxa_key }}" class="border p-2 w-full rounded">
         </div>
+        <div class="mb-4">
+            <label class="block text-gray-700">OZSM API Key</label>
+            <input type="password" name="ozsm_key" class="border p-2 w-full rounded">
+        </div>
+        <div class="mb-4"><label class="block text-gray-700">ReliableSMM API Key</label><input type="password" name="reliablesmm_key" autocomplete="new-password" placeholder="{{ _('tp_key_hint') }}" class="border p-2 w-full rounded"></div>
         <button type="submit" class="bg-green-600 text-white px-4 py-2 rounded hover:bg-green-700">Save API Keys</button>
     </form>
 </div>

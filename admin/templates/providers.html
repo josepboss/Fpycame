@@ -23,7 +23,9 @@
             </div>
         </div>
 
-        <!-- Active Domain -->
+        {% if p.panel %}
+        <a class="text-blue-700 underline" href="/settings/#panels">{{ p.domain }} · {{ _('panel_manage') }}</a>
+        {% else %}
         <div class="mb-3">
             <form action="/providers/switch_domain" method="post" class="flex items-center gap-2">
                 <input type="hidden" name="provider" value="{{ name }}">
@@ -63,6 +65,7 @@
             </details>
         </div>
 
+        {% endif %}
         <!-- Health Stats -->
         <div class="text-xs text-gray-500 space-y-1">
             {% if p.last_success_time %}

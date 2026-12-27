@@ -754,3 +754,7 @@ def edit_plugin(c: Cardinal, uuid: str, offset: int, ask_to_delete: bool = False
 
 def links(language: None | str = None) -> K:
     return K().add(B(_("lnk_github", language=language), url="https://github.com/josepboss/Fpycame"))
+
+
+def hstore_retry_button(order_id: str) -> K:
+    return K().add(B(_("hstore_retry_button"), callback_data=f"hstore_retry:{order_id}"))

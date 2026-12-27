@@ -1,5 +1,6 @@
 """Confirmation requests only after a recorded successful delivery and 24h wait."""
 from __future__ import annotations
+from plugins.providers import smm
 
 import logging
 import json
@@ -135,7 +136,7 @@ def delivered(cardinal: Cardinal, event: NewOrderEvent) -> None:
     from plugins.api_delivery import get_delivery_config
     cfg=get_delivery_config()
     name=getattr(event,'config_section_name','')
-    if name in cfg and cfg[name].get('provider')=='smmcost':
+    if name in cfg and cfg[name].get('provider') in smm.panels():
         return
     record_delivery(cardinal.account.id,event.order.id)
 
