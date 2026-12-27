@@ -186,7 +186,7 @@ class TwitchPoolTests(unittest.TestCase):
             client.post('/twitch/review',data=dict(data,csrf_token='abc'))
             self.assertEqual(self.row()['counts']['invalid'],1)
 
-    def test_ready_removal_is_private_and_replaces_only_once(self):
+    def test_ready_removal_replaces_only_once(self):
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
         from admin.routes import twitch_pool as routes
@@ -202,9 +202,8 @@ class TwitchPoolTests(unittest.TestCase):
         data=dict(pool_id=self.id,account_id=inventory[0]['id'])
         with patch.object(routes,'get_csrf_token',return_value='abc'),patch.object(routes,'validate_csrf_token',side_effect=lambda v:v=='abc'):
             page=client.get('/twitch/').text
-            self.assertIn('alice',page)
-            self.assertNotIn('pass-A',page)
-            self.assertNotIn('token-B',page)
+            self.assertIn('alice:pass-A',page)
+            self.assertIn('bob:pass-B:token-B',page)
             self.assertEqual(client.post('/twitch/remove-ready',data=data).status_code,403)
             data['csrf_token']='abc'
             first=client.post('/twitch/remove-ready',data=data,follow_redirects=False)

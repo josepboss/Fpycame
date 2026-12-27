@@ -146,17 +146,23 @@ def import_accounts(pool_id: int, text: str) -> int:
 
 
 def ready_inventory(pool: dict) -> list[dict]:
-    """Expose only known usernames still present in the delivery file."""
+    """Expose full credentials of accounts still present in the delivery file."""
     with stock_delivery_lock(pool['filename']):
         path = stock_path(pool)
         if not path.exists():
             return []
-        names = {line.partition(':')[0].casefold() for line in path.read_text(encoding='utf-8').splitlines()
+        names = {line.partition(':')[0].casefold(): line for line in path.read_text(encoding='utf-8').splitlines()
                  if ':' in line}
         with database() as db:
-            return [dict(row) for row in db.execute(
-                "SELECT id,username,state FROM accounts WHERE pool=? AND state IN ('exported','retiring') ORDER BY id",
-                (pool['id'],)) if row['username'].casefold() in names]
+            rows = []
+            for row in db.execute(
+                    "SELECT id,username,credential,state FROM accounts WHERE pool=? AND state IN ('exported','retiring') ORDER BY id",
+                    (pool['id'],)):
+                if row['username'].casefold() in names:
+                    item = dict(row)
+                    item['credential'] = names[row['username'].casefold()]
+                    rows.append(item)
+            return rows
 
 
 def request_removal(pool_id: int, account_id: int) -> None:
