@@ -1,13 +1,12 @@
 .dyad/
 __pycache__/
 *.py[cod]
-storage/cache/admin_sessions.sqlite3*
-storage/cache/offer_stock.sqlite3*
-storage/cache/offer_locks/
-configs/discord_confirmation.cfg
-storage/cache/discord_confirmation.sqlite3*
-storage/cache/csrf_token.txt
 
-storage/cache/twitch_pool.sqlite3*
-
-configs/api_keys.cfg
+# Deployment-specific keys, mappings, inventory and runtime state.
+/configs/
+/storage/
+/logs/
+/backup.zip
+*.bak
+*.backup
+*.backup[0-9]*

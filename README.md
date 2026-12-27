@@ -484,3 +484,81 @@ response contents. Old log files are not retroactively scrubbed; restrict their
 filesystem permissions and never share raw logs or configuration backups.
 Upstream `/update` installation remains blocked; use the custom repository for
 reviewed updates. Source attribution remains separate from promotional features.
+
+### Long-disabled offer reminders
+
+The imported-offer stock monitor sends an important Telegram notification once
+an offer has remained verified inactive with zero supplier stock for 15 days.
+The alert includes its title, provider/product ID, supplier link and FunPay edit
+link, and suggests removing/replacing it through `/imports`. Nothing is deleted
+automatically. Dates and notification markers persist in the stock-mapping DB.
+A verified positive stock check resets the interval, even if FunPay reactivation
+fails; republishing also resets it. Failed/stale checks and removed offers do not
+trigger alerts. Existing disabled offers start their timer at the first verified
+check after this feature is installed; older disable dates are not guessed.
+
+OZSM is available alongside SMMCost. Save its API key under **Settings** or
+**Providers**, then select **OZSM** and enter the service ID when mapping an offer
+in **Lots**. Use services that accept a link and quantity; services requiring
+extra inputs (such as custom comments) are not supported by this workflow.
+Existing SMMCost orders continue to be polled with SMMCost credentials.
+
+### Twitch account replenishment
+
+Open **Twitch replenishment** (`/twitch/`) in the authenticated admin:
+
+1. Configure a supported panel in Settings. The SMM panels form checks
+   the domain and API key using a balance request to `/api/v2`.
+2. Create a dedicated pool using the exact FunPay offer title, panel **service
+   ID** (not an existing order ID), boost quantity per account, and minimum
+   prepared-account stock. Start with paid replenishment unchecked.
+3. Import unused accounts, one per line: `username:password` or
+   `username:password:token`. Mixed formats are supported. Credentials are never
+   shown again in the dashboard or submitted to the panel; only public Twitch
+   channel URLs are sent. Duplicate usernames are rejected across pools and
+   existing prepared stock.
+4. Enable paid automatic replenishment. This authorizes ongoing panel spending
+   to replace sold stock. Only Twitch services of type **Default**, accepting a
+   channel URL and quantity, are supported. The worker verifies quantity limits.
+
+The pool creates its Cardinal delivery mapping under `/lots`, but does not create
+or publish a FunPay listing. Cardinal stock is separate from FunPay's built-in
+inventory. Cardinal skips local delivery for native Twitch listings and for
+mappings with `disableAutoDelivery` set to `1`. Existing external supplier
+mappings and shared stock files cannot be overwritten by a Twitch pool.
+
+Cardinal automatically releases accounts into `storage/products` when the panel reports
+**Completed**; this is the panel's completion claim, not an independent Twitch
+follower verification. Ready accounts plus in-flight jobs count toward the target,
+with at most three new boosts per pool per cycle. Cardinal rechecks every 30
+seconds and wakes after a successful delivery. A target of five therefore means
+five ready or preparing accounts, not an instant guarantee of five ready accounts
+while the provider is still working. Maintain enough empty accounts for continued
+replenishment. Pausing prevents new purchases but keeps checking existing orders.
+
+Queue credentials and order identities persist privately in ignored
+`storage/cache/twitch_pool.sqlite3` (0600). Pending orders keep their original
+panel identity across configuration changes and restarts. Canceled and partial orders
+leave the replenishment count immediately. The worker uses the next unused
+account when needed. In the Twitch review table, mark an account invalid to
+retire it, approve a manually completed account for the next stock transfer,
+or submit one paid retry with a chosen panel, service and quantity. A retry
+can exceed the target. Enter the remaining quantity for a partial order.
+Ambiguous placement, failed boosts and interrupted stock transfers stop new spending and
+require manual review; they are never automatically re-purchased or appended a
+second time. Definitive panel rejections (such as low balance) retain the unused
+account; save/resume only after fixing the cause. Importing more accounts resumes
+an enabled pool stopped solely by an empty base-account supply. Telegram alerts
+identify pool problems without including passwords, tokens or provider responses.
+
+### Updating a deployment
+
+Keep installation-specific settings in `configs/` and runtime data in
+`storage/`. Git ignores both directories. Back them up privately before
+updating an older checkout that still tracks configuration files. In particular,
+preserve `api_delivery.cfg`, `auto_delivery.cfg` and `providers_cfg.json` outside
+the checkout before the first update, then restore them if needed.
+
+For normal updates, commit source changes on the development machine, push
+to GitHub, then run `git pull --ff-only` on the server. Restart the affected
+services after code changes. Avoid editing tracked source files on the server.
