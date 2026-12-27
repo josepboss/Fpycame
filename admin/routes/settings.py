@@ -7,6 +7,7 @@ from admin.auth import get_csrf_token, validate_csrf_token, translate
 from Utils import discord_confirmation
 
 from plugins.providers import smm
+from plugins import native_stock
 
 router = APIRouter()
 
@@ -27,6 +28,7 @@ async def show_settings(request: Request):
 
     return templates.TemplateResponse(request=request, name="settings.html", context={
         "request": request,
+        "native_stock": native_stock.settings(),
         "discord": {key: value for key,value in discord.items() if key != 'token'},
         "discord_token_saved": bool(discord['token']),
         "discord_states": reminder_states,
@@ -114,3 +116,14 @@ async def save_admin(username: str = Form(...), password: str = Form(...)):
     with open(ADMIN_CFG, "w", encoding="utf-8") as f:
         config.write(f)
     return RedirectResponse(url="/settings", status_code=303)
+
+
+@router.post('/native-stock')
+def save_native_stock(csrf_token: str = Form(''), threshold: str = Form(''), enabled: bool = Form(False)):
+    if not csrf_token or not validate_csrf_token(csrf_token):
+        raise HTTPException(status_code=403)
+    try:
+        native_stock.save_settings(enabled, int(threshold))
+    except ValueError:
+        return RedirectResponse('/settings/?stock=invalid#native-stock', status_code=303)
+    return RedirectResponse('/settings/?stock=saved#native-stock', status_code=303)

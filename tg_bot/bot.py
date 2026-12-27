@@ -1175,7 +1175,7 @@ class TGBot:
 
     def send_notification(self, text: str | None, keyboard: K | None = None,
                           notification_type: str = utils.NotificationTypes.other, photo: bytes | None = None,
-                          pin: bool = False):
+                          pin: bool = False) -> bool:
         """
         Отправляет сообщение во все чаты для уведомлений из self.notification_settings.
 
@@ -1185,6 +1185,7 @@ class TGBot:
         :param photo: фотография (если нужна).
         :param pin: закреплять ли сообщение.
         """
+        delivered = False
         kwargs = {}
         if keyboard is not None:
             kwargs["reply_markup"] = keyboard
@@ -1203,6 +1204,7 @@ class TGBot:
                 else:
                     msg = self.bot.send_message(chat_id, text, **kwargs)
 
+                delivered = True
                 if notification_type == utils.NotificationTypes.bot_start:
                     self.init_messages.append((msg.chat.id, msg.id))
 
@@ -1221,6 +1223,7 @@ class TGBot:
             if chat_id in self.notification_settings:
                 del self.notification_settings[chat_id]
                 utils.save_notification_settings(self.notification_settings)
+        return delivered
 
     def add_command_to_menu(self, command: str, help_text: str) -> None:
         """

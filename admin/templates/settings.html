@@ -1,6 +1,18 @@
 {% extends "base.html" %}
 {% block content %}
 <h1 class="text-2xl font-bold mb-4">Settings</h1>
+<section id="native-stock" class="mb-8 p-4 border rounded">
+    <h2 class="text-xl font-semibold mb-2">{{ _('ns_title') }}</h2>
+    <p class="text-gray-600 mb-3">{{ _('ns_hint') }}</p>
+    {% if request.query_params.get('stock') == 'saved' %}<p class="text-green-700">{{ _('ns_saved') }}</p>
+    {% elif request.query_params.get('stock') == 'invalid' %}<p class="text-red-700">{{ _('ns_invalid') }}</p>{% endif %}
+    <form method="post" action="/settings/native-stock" class="flex flex-wrap items-center gap-4">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <label><input type="checkbox" name="enabled" value="true" {% if native_stock.enabled %}checked{% endif %}> {{ _('ns_enable') }}</label>
+        <label>{{ _('ns_limit') }} <input class="border p-2 rounded w-28" name="threshold" type="number" min="0" max="1000000" required value="{{ native_stock.threshold }}"></label>
+        <button type="submit" class="bg-blue-600 text-white px-4 py-2 rounded">{{ _('ns_save') }}</button>
+    </form>
+</section>
 <section id="panels" class="mb-8 p-4 border rounded">
     <h2 class="text-xl font-semibold mb-2">{{ _('panel_manage') }}</h2>
     <p class="mb-3 text-gray-600">{{ _('panel_note') }}</p>
