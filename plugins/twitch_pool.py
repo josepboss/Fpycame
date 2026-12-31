@@ -44,6 +44,11 @@ def wake_after_delivery(cardinal: Cardinal, event) -> None:
         _wake.set()
 
 
+def wake_after_order(cardinal: Cardinal, event) -> None:
+    """FunPay native sales skip local delivery, so wake on new orders to refill native stock fast."""
+    _wake.set()
+
+
 def start(cardinal: Cardinal) -> None:
     global _worker
     if _worker is not None and _worker.is_alive():
@@ -53,7 +58,7 @@ def start(cardinal: Cardinal) -> None:
             try:
                 plugin = cardinal.plugins.get(UUID)
                 if plugin is not None and plugin.enabled:
-                    pool.cycle(cardinal.account.id)
+                    pool.cycle(cardinal.account.id, funpay_account=cardinal.account)
                     notify_errors(cardinal)
             except Exception as exc:
                 logger.warning('Twitch replenishment cycle deferred (%s).', type(exc).__name__)
@@ -65,3 +70,4 @@ def start(cardinal: Cardinal) -> None:
 
 BIND_TO_POST_INIT = [start]
 BIND_TO_POST_DELIVERY = [wake_after_delivery]
+BIND_TO_NEW_ORDER = [wake_after_order]

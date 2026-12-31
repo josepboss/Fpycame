@@ -1,6 +1,7 @@
 """Durable Twitch preparation queue; credentials never leave Cardinal for SMM calls."""
 from __future__ import annotations
 
+import logging
 import os
 import re
 import sqlite3
@@ -18,8 +19,7 @@ from Utils.delivery_tools import stock_delivery_lock
 from plugins.providers.base import get_credentials
 
 DB_PATH = Path('storage/cache/twitch_pool.sqlite3')
-
-
+logger = logging.getLogger('FPC.twitch_pool')
 
 
 @contextmanager
@@ -38,6 +38,16 @@ def database() -> Iterator[sqlite3.Connection]:
                 minimum INTEGER NOT NULL, enabled INTEGER NOT NULL DEFAULT 0,
                 filename TEXT NOT NULL, last_error TEXT NOT NULL DEFAULT '',
                 notified_error TEXT NOT NULL DEFAULT '')''')
+            columns = {row[1] for row in db.execute('PRAGMA table_info(pools)').fetchall()}
+            for name, ddl in (('native_offer_id', 'INTEGER NOT NULL DEFAULT 0'),
+                              ('native_sync', 'INTEGER NOT NULL DEFAULT 0')):
+                if name not in columns:
+                    try:
+                        db.execute(f'ALTER TABLE pools ADD COLUMN {name} {ddl}')
+                    except sqlite3.OperationalError:
+                        pass
+            db.execute('''CREATE TABLE IF NOT EXISTS native_sold_lines (
+                line TEXT PRIMARY KEY, added_at REAL NOT NULL)''')
             db.execute('''CREATE TABLE IF NOT EXISTS accounts (
                 id INTEGER PRIMARY KEY, pool INTEGER NOT NULL, username TEXT COLLATE NOCASE UNIQUE NOT NULL,
                 credential TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'queued',
@@ -83,10 +93,13 @@ def ready_count(pool: dict) -> int:
 
 
 def configure(account: int, title: str, provider: str, service: str,
-              quantity: int, minimum: int, enabled: bool) -> int:
+              quantity: int, minimum: int, enabled: bool,
+              native_offer_id: int = 0, native_sync: bool = False) -> int:
     title, service = title.strip(), service.strip()
+    native_offer_id = int(native_offer_id or 0)
     if (provider not in smm.panels() or not re.fullmatch(r'[1-9][0-9]{0,9}', service)
             or not 1 <= quantity <= 1000000 or not 1 <= minimum <= 100
+            or native_offer_id < 0 or (native_sync and native_offer_id <= 0)
             or not title or len(title) > 200 or any(ord(c) < 32 for c in title)):
         raise ValueError('tp_invalid')
     api, auto = mapping.read_configs()
@@ -101,13 +114,17 @@ def configure(account: int, title: str, provider: str, service: str,
             filename = auto[title]['productsFileName']
             if any(s != title and auto[s].get('productsFileName') == filename for s in auto):
                 raise ValueError('tp_mapping_error')
-        db.execute('''INSERT INTO pools(account,title,provider,service,quantity,minimum,enabled,filename)
-            VALUES(?,?,?,?,?,?,?,'') ON CONFLICT(title) DO UPDATE SET
+        db.execute('''INSERT INTO pools(account,title,provider,service,quantity,minimum,enabled,filename,native_offer_id,native_sync)
+            VALUES(?,?,?,?,?,?,?,'',?,?) ON CONFLICT(title) DO UPDATE SET
             provider=excluded.provider,service=excluded.service,quantity=excluded.quantity,
-            minimum=excluded.minimum,enabled=excluded.enabled,last_error='',notified_error='' ''',
-            (account, title, provider, service, quantity, minimum, int(enabled)))
+            minimum=excluded.minimum,enabled=excluded.enabled,last_error='',notified_error='',
+            native_offer_id=excluded.native_offer_id,native_sync=excluded.native_sync''',
+            (account, title, provider, service, quantity, minimum, int(enabled), native_offer_id, int(native_sync)))
         pool_id = db.execute('SELECT id FROM pools WHERE title=?', (title,)).fetchone()[0]
         mapping.save_delivery_mapping(title, 'twitch_pool', str(pool_id), True, delivery_format='')
+        _, auto_cfg = mapping.read_configs()
+        auto_cfg[title]['disableAutoDelivery'] = '1' if native_sync else '0'
+        mapping.atomic_write(auto_cfg, mapping.AUTO_CFG)
         _, current = mapping.read_configs()
         db.execute('UPDATE pools SET filename=? WHERE id=?', (current[title]['productsFileName'], pool_id))
     return pool_id
@@ -225,7 +242,8 @@ def pools(account: int | None = None) -> list[dict]:
             pool = dict(row)
             pool['counts'] = dict(db.execute('SELECT state,COUNT(*) FROM accounts WHERE pool=? GROUP BY state', (row['id'],)).fetchall())
             pool['ready'] = ready_count(pool)
-            pool['jobs'] = [dict(job) for job in db.execute("SELECT id,username,state,supplier_order,provider,service,quantity FROM accounts WHERE pool=? AND state NOT IN ('queued','exported','invalid','retiring','removed') ORDER BY state IN ('partial','canceled') DESC,id", (row['id'],))]
+            pool['jobs'] = [dict(job) for job in db.execute("SELECT id,username,state,supplier_order,provider,service,quantity FROM accounts WHERE pool=? AND state NOT IN ('queued','exported','invalid','retiring','removed','native_stock','sold') ORDER BY state IN ('partial','canceled') DESC,id", (row['id'],))]
+            pool['native_deployed'] = pool['counts'].get('native_stock', 0)
             result.append(pool)
         return result
 
@@ -335,7 +353,208 @@ def review_account(pool_id: int, job_id: int, order: str, original_provider: str
         raise ValueError('tp_error_review')
 
 
-def cycle(account: int, send: Callable | None = None) -> None:
+def _atomic_stock_write(path: Path, lines: list[str]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix='.twitch-stock-')
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+            stream.write(''.join(line + '\n' for line in lines))
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(name, path)
+    finally:
+        if os.path.exists(name):
+            os.unlink(name)
+
+
+def _file_credentials(pool: dict) -> set[str]:
+    with stock_delivery_lock(pool['filename']):
+        path = stock_path(pool)
+        lines = path.read_text(encoding='utf-8').splitlines() if path.exists() else []
+        return {line.strip() for line in lines if line.strip()}
+
+
+def _remove_from_local_file(pool: dict, credentials: set[str]) -> None:
+    if not credentials:
+        return
+    with stock_delivery_lock(pool['filename']):
+        path = stock_path(pool)
+        lines = [line for line in (path.read_text(encoding='utf-8').splitlines() if path.exists() else [])
+                 if line.strip() and line.strip() not in credentials]
+        _atomic_stock_write(path, lines)
+
+
+def _restore_to_local_file(pool: dict, rows: list[dict]) -> None:
+    if not rows:
+        return
+    credentials = [row['credential'] for row in rows]
+    with database() as db:
+        sold = {r[0] for r in db.execute('SELECT line FROM native_sold_lines WHERE line IN (%s)' %
+                                         ','.join('?' * len(credentials)), credentials).fetchall()}
+        sold_users = {r[0].split(':', 1)[0].casefold() for r in sold}
+    with stock_delivery_lock(pool['filename']):
+        path = stock_path(pool)
+        lines = [line for line in (path.read_text(encoding='utf-8').splitlines() if path.exists() else []) if line.strip()]
+        present_users = {line.split(':', 1)[0].casefold() for line in lines}
+        for row in rows:
+            cred = row['credential']
+            username = row['username'].casefold()
+            if cred in sold or username in sold_users:
+                with database() as db:
+                    db.execute("UPDATE accounts SET state='sold' WHERE id=? AND pool=? AND state='pushing_native'",
+                               (row['id'], pool['id']))
+                continue
+            if username not in present_users and cred not in lines:
+                lines.append(cred)
+                present_users.add(username)
+            with database() as db:
+                db.execute("UPDATE accounts SET state='exported' WHERE id=? AND pool=? AND state='pushing_native'",
+                           (row['id'], pool['id']))
+        _atomic_stock_write(path, lines)
+
+
+def record_order_secrets(orders: dict) -> None:
+    lines = set()
+    for order in (orders or {}).values():
+        for secret in (getattr(order, 'order_secrets', None) or []):
+            value = str(secret or '').strip()
+            if value:
+                lines.add(value)
+    if lines:
+        with database() as db:
+            db.executemany('INSERT OR IGNORE INTO native_sold_lines(line,added_at) VALUES(?,?)',
+                           [(line, time.time()) for line in lines])
+
+
+def refresh_sold_lines(account) -> None:
+    """Cache exact FunPay-delivered secret lines from recent orders to avoid re-listing."""
+    _, sales, _, _ = account.get_sales(include_paid=True, include_closed=True, locale='en')
+    ids = [s.id for s in sales[:20] if getattr(s, 'id', None)]
+    # FunPayAPI get_orders_by_ids accepts at most 10 order IDs per runner request.
+    for start in range(0, len(ids), 10):
+        chunk = ids[start:start + 10]
+        record_order_secrets(account.get_orders_by_ids(*chunk, include_details=True, locale='en'))
+
+
+def _sold_set(credentials: list[str]) -> set[str]:
+    if not credentials:
+        return set()
+    with database() as db:
+        return {r[0] for r in db.execute('SELECT line FROM native_sold_lines WHERE line IN (%s)' %
+                                         ','.join('?' * len(credentials)), credentials).fetchall()}
+
+
+def sync_native_stock(account, pool: dict) -> None:
+    """Model B: keep pool.minimum lines in FunPay native stock while keeping minimum local reserve.
+
+    Existing manual lines in FunPay `secrets` count toward minimum and are never removed by us.
+    Pool accounts placed into FunPay stock become 'native_stock' and are never returned to reserve;
+    once absent from FunPay stock they become 'sold' and can never be listed again.
+    """
+    offer_id = int(pool.get('native_offer_id') or 0)
+    if not pool.get('native_sync') or offer_id <= 0:
+        return
+    try:
+        lf = account.get_lot_fields(offer_id)
+        if not lf.auto_delivery:
+            if pool.get('last_error') != 'native_auto':
+                set_error(pool['id'], 'native_auto')
+            return
+        server_lines = [line.strip() for line in lf.secrets if line and line.strip()]
+        server_set = set(server_lines)
+
+        # Recover any interrupted previous push before normal reconciliation.
+        with database() as db:
+            pushing = [dict(r) for r in db.execute(
+                "SELECT id,username,credential FROM accounts WHERE pool=? AND state='pushing_native'",
+                (pool['id'],)).fetchall()]
+            native_rows = [dict(r) for r in db.execute(
+                "SELECT id,username,credential FROM accounts WHERE pool=? AND state='native_stock'",
+                (pool['id'],)).fetchall()]
+        if pushing:
+            present_ids = [r['id'] for r in pushing if r['credential'] in server_set]
+            absent_rows = [r for r in pushing if r['credential'] not in server_set]
+            if present_ids:
+                with database() as db:
+                    db.executemany("UPDATE accounts SET state='native_stock' WHERE id=? AND pool=? AND state='pushing_native'",
+                                   [(i, pool['id']) for i in present_ids])
+            _restore_to_local_file(pool, absent_rows)
+        missing_native = [r for r in native_rows if r['credential'] not in server_set]
+        if missing_native:
+            _remove_from_local_file(pool, {r['credential'] for r in missing_native})
+            ids = [r['id'] for r in missing_native]
+            with database() as db:
+                db.executemany("UPDATE accounts SET state='sold' WHERE id=? AND pool=? AND state='native_stock'",
+                               [(i, pool['id']) for i in ids])
+
+        if pool.get('last_error') == 'native_auto':
+            with database() as db:
+                db.execute("UPDATE pools SET last_error='' WHERE id=? AND last_error='native_auto'", (pool['id'],))
+
+        deficit = pool['minimum'] - len(server_lines)
+        if deficit <= 0:
+            return
+
+        # Refresh exact sold secrets best-effort so a sold line never gets pushed back.
+        try:
+            refresh_sold_lines(account)
+        except Exception as exc:
+            logger.warning('Native sold-line refresh deferred (%s).', type(exc).__name__)
+
+        in_file = _file_credentials(pool)
+        with database() as db:
+            candidates = [dict(r) for r in db.execute(
+                "SELECT id,username,credential FROM accounts WHERE pool=? AND state='exported' ORDER BY id",
+                (pool['id'],)).fetchall()]
+        sold_set = _sold_set([r['credential'] for r in candidates])
+        chosen = []
+        for row in candidates:
+            if row['credential'] not in in_file or row['credential'] in server_set or row['credential'] in sold_set:
+                continue
+            with database() as db:
+                changed = db.execute("UPDATE accounts SET state='pushing_native' WHERE id=? AND pool=? AND state='exported'",
+                                     (row['id'], pool['id'])).rowcount
+            if changed:
+                chosen.append(row)
+            if len(chosen) >= deficit:
+                break
+        if not chosen:
+            return
+
+        _remove_from_local_file(pool, {r['credential'] for r in chosen})
+        additions = [r['credential'] for r in chosen
+                     if r['credential'] not in server_set and r['credential'] not in _sold_set([r['credential'] for r in chosen])]
+        final_lines = list(server_lines) + additions
+        try:
+            lf.secrets = final_lines
+            lf.amount = len(final_lines)
+            lf.auto_delivery = True
+            # Sold-out native lots report active=False when their stock hits zero;
+            # reactivate empty-stock offers we just refilled, while respecting a
+            # manual pause made while stock is still present.
+            lf.active = bool(lf.active or not server_lines)
+            account.save_lot(lf, locale='en')
+        except Exception as exc:
+            logger.warning('Native stock save needs verification (%s).', type(exc).__name__)
+
+        # Verify on the server regardless of whether save_lot raised or timed out.
+        after = account.get_lot_fields(offer_id)
+        after_lines = {line.strip() for line in after.secrets if line and line.strip()}
+        pushed_ids = [r['id'] for r in chosen if r['credential'] in after_lines]
+        unpushed = [r for r in chosen if r['credential'] not in after_lines]
+        if pushed_ids:
+            with database() as db:
+                db.executemany("UPDATE accounts SET state='native_stock' WHERE id=? AND pool=? AND state='pushing_native'",
+                               [(i, pool['id']) for i in pushed_ids])
+        _restore_to_local_file(pool, unpushed)
+        logger.info('Native stock sync for offer %s: pushed %d accounts, native target %d.',
+                    offer_id, len(pushed_ids), pool['minimum'])
+    except Exception as exc:
+        # Never poison SMM pool last_error for transient FunPay read errors; retry next cycle.
+        logger.warning('Native stock sync deferred for offer %s (%s).', offer_id, type(exc).__name__)
+
+
+def cycle(account: int, send: Callable | None = None, funpay_account=None) -> None:
     send = send or request
     for pool in pools(account):
         try:
@@ -364,6 +583,8 @@ def cycle(account: int, send: Callable | None = None) -> None:
                         db.execute("UPDATE accounts SET state=? WHERE id=? AND state=? AND supplier_order=? AND provider=?",
                                    (target, job['id'], job['state'], job['supplier_order'], job['provider']))
             publish_completed(pool)
+            if funpay_account is not None and pool.get('native_sync') and pool.get('native_offer_id'):
+                sync_native_stock(funpay_account, pool)
             with database() as db:
                 db.execute('BEGIN IMMEDIATE')
                 uncertain = db.execute("SELECT COUNT(*) FROM accounts WHERE pool=? AND state IN ('creating','publishing','review')", (pool['id'],)).fetchone()[0]

@@ -35,10 +35,12 @@ def dashboard(request: Request, error: str = '', saved: bool = False):
 @router.post('/save')
 def save(title: str = Form(...), provider: str = Form(...), service: str = Form(...),
          quantity: int = Form(...), minimum: int = Form(...), enabled: bool = Form(False),
+         native_offer_id: int = Form(0), native_sync: bool = Form(False),
          csrf_token: str = Form('')):
     csrf(csrf_token)
     try:
-        pool.configure(make_account().id, title, provider, service, quantity, minimum, enabled)
+        pool.configure(make_account().id, title, provider, service, quantity, minimum, enabled,
+                       native_offer_id=max(0, native_offer_id), native_sync=native_sync)
         restart_cardinal()
     except ValueError as exc:
         code = str(exc) if str(exc) in ('tp_invalid', 'tp_mapping_error') else 'tp_save_failed'

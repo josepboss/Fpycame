@@ -527,6 +527,29 @@ inventory. Cardinal skips local delivery for native Twitch listings and for
 mappings with `disableAutoDelivery` set to `1`. Existing external supplier
 mappings and shared stock files cannot be overwritten by a Twitch pool.
 
+### Keeping FunPay native stock topped up from a Twitch pool
+
+Optional per pool: set **FunPay offer ID** and enable **Keep FunPay native stock at
+minimum from ready reserve**. This maintains two separate buffers, each of size
+`minimum`: the local Cardinal reserve (`ready` accounts in `storage/products`) and
+lines in the FunPay offer's built-in `secrets` stock. FunPay native auto-delivery
+must be enabled on that offer, and `disableAutoDelivery = 1` is set in Cardinal's
+config so Cardinal never also delivers locally for it.
+
+Completed boosts first enter the local reserve. When FunPay native stock has fewer
+than `minimum` lines (after a sale or manual change), ready accounts move from the
+reserve into FunPay `secrets`, and the pool boosts replacements to refill its local
+reserve. Lines already on FunPay (including manual ones) count toward `minimum`.
+Accounts pushed to FunPay are tracked as `native_stock` in
+`storage/cache/twitch_pool.sqlite3` and never reused from local reserve; once they
+disappear from FunPay `secrets` they are marked `sold` permanently. Before every
+save the worker merges with fresh server stock, syncs `amount` to the line count,
+reactivates offers whose stock had hit zero, skips lines already delivered in
+recent FunPay orders, and re-reads `offerEdit` after any failed or timed-out save
+to avoid duplicates or lost accounts. The offer's titles, descriptions, price, and
+`active` state are preserved from a fresh `offerEdit` read. Checks run every 30
+seconds and shortly after new order events.
+
 Cardinal automatically releases accounts into `storage/products` when the panel reports
 **Completed**; this is the panel's completion claim, not an independent Twitch
 follower verification. Ready accounts plus in-flight jobs count toward the target,
